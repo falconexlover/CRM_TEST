@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, Enum as SqEnum
+from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, Enum as SqEnum, Text
 from sqlalchemy.orm import relationship
 import enum
 from database import Base
@@ -55,6 +55,7 @@ class Interaction(Base):
     source_id = Column(Integer, ForeignKey("sources.id"))
     operator_id = Column(Integer, ForeignKey("operators.id"), nullable=True)
     status = Column(SqEnum(InteractionStatus), default=InteractionStatus.OPEN)
+    message = Column(Text, nullable=True)
 
     lead = relationship("Lead", back_populates="interactions")
     source = relationship("Source")

@@ -6,10 +6,11 @@ from sqlalchemy.orm import Session
 import models
 import schemas
 import services
-from database import engine, get_db
+from database import engine, get_db, ensure_sqlite_schema
 
 # Создаем таблицы в БД при запуске
 models.Base.metadata.create_all(bind=engine)
+ensure_sqlite_schema(engine)
 
 app = FastAPI(title="Mini-CRM Lead Distributor")
 
@@ -46,6 +47,10 @@ def create_source(source: schemas.SourceCreate, db: Session = Depends(get_db)):
     db.refresh(db_source)
     return db_source
 
+@app.get("/sources/", response_model=List[schemas.SourceResponse])
+def list_sources(db: Session = Depends(get_db)):
+    return db.query(models.Source).all()
+
 @app.post("/sources/{source_id}/config/")
 def configure_source(source_id: int, config: schemas.SourceConfigCreate, db: Session = Depends(get_db)):
     # Простейшая валидация существования
@@ -80,3 +85,12 @@ def close_interaction(interaction_id: int, db: Session = Depends(get_db)):
     if not interaction:
         raise HTTPException(status_code=404, detail="Interaction not found")
     return interaction
+
+# --- Состояние и аналитика ---
+@app.get("/leads/", response_model=List[schemas.LeadResponse])
+def list_leads(db: Session = Depends(get_db)):
+    return services.list_leads_with_interactions(db)
+
+@app.get("/analytics/distribution", response_model=schemas.AnalyticsSummary)
+def analytics_distribution(db: Session = Depends(get_db)):
+    return services.get_distribution_summary(db)

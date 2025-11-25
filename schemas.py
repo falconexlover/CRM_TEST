@@ -45,9 +45,52 @@ class InteractionResponse(BaseModel):
     source_id: int
     operator_id: Optional[int]
     status: str
+    message: Optional[str] = None
 
     class Config:
         from_attributes = True
 
 class InteractionStatusUpdate(BaseModel):
     status: str  # "closed"
+
+# --- Лиды и аналитика ---
+class LeadInteraction(BaseModel):
+    id: int
+    source_id: int
+    source_name: Optional[str]
+    operator_id: Optional[int]
+    operator_name: Optional[str]
+    status: str
+    message: Optional[str] = None
+
+class LeadResponse(BaseModel):
+    id: int
+    external_id: str
+    interactions: List[LeadInteraction]
+
+class OperatorStats(BaseModel):
+    operator_id: int
+    operator_name: str
+    open_interactions: int
+    total_interactions: int
+
+class SourceStats(BaseModel):
+    source_id: int
+    source_name: str
+    total_interactions: int
+
+class SourceOperatorStats(BaseModel):
+    operator_id: Optional[int]
+    operator_name: Optional[str]
+    interactions: int
+
+class SourceDistribution(BaseModel):
+    source_id: int
+    source_name: str
+    total_interactions: int
+    operators: List[SourceOperatorStats]
+
+class AnalyticsSummary(BaseModel):
+    operator_stats: List[OperatorStats]
+    source_stats: List[SourceStats]
+    distribution: List[SourceDistribution]

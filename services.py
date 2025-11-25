@@ -1,5 +1,6 @@
 import random
-from sqlalchemy.orm import Session
+from sqlalchemy import func, case
+from sqlalchemy.orm import Session, joinedload
 from models import Operator, Source, SourceOperatorConfig, Lead, Interaction, InteractionStatus
 import schemas
 
@@ -83,7 +84,8 @@ def process_interaction(db: Session, data: schemas.InteractionCreate) -> Interac
         lead_id=lead.id,
         source_id=data.source_id,
         operator_id=operator.id if operator else None,
-        status=InteractionStatus.OPEN
+        status=InteractionStatus.OPEN,
+        message=data.message,
     )
     db.add(interaction)
     db.commit()
@@ -114,3 +116,133 @@ def close_interaction(db: Session, interaction_id: int):
     db.commit()
     db.refresh(interaction)
     return interaction
+
+def list_leads_with_interactions(db: Session):
+    """Возвращает лидов с вложенными обращениями для эндпоинта чтения."""
+    leads = (
+        db.query(Lead)
+        .options(
+            joinedload(Lead.interactions).joinedload(Interaction.source),
+            joinedload(Lead.interactions).joinedload(Interaction.operator),
+        )
+        .all()
+    )
+
+    payload = []
+    for lead in leads:
+        interactions_payload = []
+        for interaction in lead.interactions:
+            interactions_payload.append(
+                {
+                    "id": interaction.id,
+                    "source_id": interaction.source_id,
+                    "source_name": interaction.source.name if interaction.source else None,
+                    "operator_id": interaction.operator_id,
+                    "operator_name": interaction.operator.name if interaction.operator else None,
+                    "status": interaction.status.value,
+                    "message": interaction.message,
+                }
+            )
+        payload.append(
+            {
+                "id": lead.id,
+                "external_id": lead.external_id,
+                "interactions": interactions_payload,
+            }
+        )
+    return payload
+
+def get_distribution_summary(db: Session):
+    """Простая аналитика по операторам и источникам."""
+    operator_rows = (
+        db.query(
+            Operator.id.label("operator_id"),
+            Operator.name.label("operator_name"),
+            func.count(Interaction.id).label("total_interactions"),
+            func.sum(case((Interaction.status == InteractionStatus.OPEN, 1), else_=0)).label(
+                "open_interactions"
+            ),
+        )
+        .outerjoin(Interaction, Interaction.operator_id == Operator.id)
+        .group_by(Operator.id)
+        .all()
+    )
+
+    source_rows = (
+        db.query(
+            Source.id.label("source_id"),
+            Source.name.label("source_name"),
+            func.count(Interaction.id).label("total_interactions"),
+        )
+        .outerjoin(Interaction, Interaction.source_id == Source.id)
+        .group_by(Source.id)
+        .all()
+    )
+
+    distribution_rows = (
+        db.query(
+            Source.id.label("source_id"),
+            Source.name.label("source_name"),
+            Interaction.operator_id.label("operator_id"),
+            Operator.name.label("operator_name"),
+            func.count(Interaction.id).label("interactions"),
+        )
+        .outerjoin(Interaction, Interaction.source_id == Source.id)
+        .outerjoin(Operator, Interaction.operator_id == Operator.id)
+        .group_by(Source.id, Source.name, Interaction.operator_id, Operator.name)
+        .all()
+    )
+
+    distribution_map = {
+        row.source_id: {
+            "source_id": row.source_id,
+            "source_name": row.source_name,
+            "total_interactions": int(row.total_interactions or 0),
+            "operators": [],
+        }
+        for row in source_rows
+    }
+
+    for row in distribution_rows:
+        if row.source_id not in distribution_map:
+            distribution_map[row.source_id] = {
+                "source_id": row.source_id,
+                "source_name": row.source_name,
+                "total_interactions": 0,
+                "operators": [],
+            }
+        if row.interactions == 0:
+            # Пустой хвост от LEFT JOIN, пропускаем
+            continue
+        distribution_map[row.source_id]["operators"].append(
+            {
+                "operator_id": row.operator_id,
+                "operator_name": row.operator_name,
+                "interactions": int(row.interactions or 0),
+            }
+        )
+
+    operator_stats = [
+        {
+            "operator_id": row.operator_id,
+            "operator_name": row.operator_name,
+            "open_interactions": int(row.open_interactions or 0),
+            "total_interactions": int(row.total_interactions or 0),
+        }
+        for row in operator_rows
+    ]
+
+    source_stats = [
+        {
+            "source_id": row.source_id,
+            "source_name": row.source_name,
+            "total_interactions": int(row.total_interactions or 0),
+        }
+        for row in source_rows
+    ]
+
+    return {
+        "operator_stats": operator_stats,
+        "source_stats": source_stats,
+        "distribution": list(distribution_map.values()),
+    }
